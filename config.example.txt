@@ -1,0 +1,10 @@
+# Use only a source you are authorized to collect; robots.txt is checked.
+BASE_URL=https://example.org/forum/
+INDEX_URL=https://example.org/forum/index.php
+USER_AGENT=PortfolioForumCollector/1.0
+MAX_THREADS=2
+MIN_DELAY=2
+MAX_DELAY=4
+OUTPUT_DIR=output_posts
+PROGRESS_FILE=state/progress.json
+LOG_FILE=scraper.log

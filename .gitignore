@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.log
+.env
+config.json
+config.txt
+cookies.json
+browser_cookies.txt
+data/
+state/
+output_posts/
+reports/local/
