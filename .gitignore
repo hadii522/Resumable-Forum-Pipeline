@@ -12,3 +12,7 @@ data/
 state/
 output_posts/
 reports/local/
+
+board_scan_progress_*.json
+leaf_boards_cache.json
+thread_lists_cache.json

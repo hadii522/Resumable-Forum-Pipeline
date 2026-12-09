@@ -22,6 +22,10 @@ import concurrent.futures
 
 
 # 🌐 Configuration
+class DiscoveryIncomplete(RuntimeError):
+    """Discovery failed before the board could be fully enumerated."""
+
+
 class Config:
     def __init__(self, config_file="config.txt"):
         self.config_file = config_file
@@ -126,10 +130,18 @@ class FileManager:
         if os.path.exists(self.config.PROGRESS_FILE):
             try:
                 with open(self.config.PROGRESS_FILE, "r", encoding="utf-8") as f:
-                    return json.load(f)
+                    records = json.load(f)
+                    if records.get("_schema_version") != 2:
+                        records = {
+                            key: value
+                            for key, value in records.items()
+                            if key.startswith("thread_")
+                        }
+                    records["_schema_version"] = 2
+                    return records
             except (json.JSONDecodeError, IOError) as e:
                 logger.warning(f"Failed to load progress file: {e}")
-        return {}
+        return {"_schema_version": 2}
 
     def save_progress(self):
         """Atomically persist checkpoints; propagate disk errors rather than losing state."""
@@ -291,10 +303,6 @@ class ContentParser:
             # Remove lines that are mostly non-alphanumeric (decorative)
             alnum_ratio = sum(c.isalnum() for c in line) / max(len(line), 1)
             if alnum_ratio < 0.3:
-                continue
-            # Remove lines that are mostly non-ASCII (emojis/fancy)
-            ascii_ratio = sum(ord(c) < 128 for c in line) / max(len(line), 1)
-            if ascii_ratio < 0.7:
                 continue
             cleaned_lines.append(line)
 
@@ -519,6 +527,10 @@ class BoardScraper:
         """Save leaf boards to cache with timestamp."""
         try:
             cache_data = {"timestamp": datetime.now().isoformat(), "boards": boards}
+            os.makedirs(
+                os.path.dirname(os.path.abspath(self.config.LEAF_BOARDS_CACHE_FILE)),
+                exist_ok=True,
+            )
             with open(self.config.LEAF_BOARDS_CACHE_FILE, "w", encoding="utf-8") as f:
                 json.dump(cache_data, f, indent=2)
             logger.info(f"Saved {len(boards)} leaf boards to cache")
@@ -535,7 +547,11 @@ class BoardScraper:
             board_cache = cache_data.get(f"board_{board_id}")
             if board_cache:
                 cache_time = datetime.fromisoformat(board_cache["timestamp"])
-                if (datetime.now() - cache_time).days < self.config.CACHE_EXPIRY_DAYS:
+                if (
+                    board_cache.get("complete") is True
+                    and (datetime.now() - cache_time).days
+                    < self.config.CACHE_EXPIRY_DAYS
+                ):
                     return board_cache
                 else:
                     logger.info(
@@ -563,9 +579,14 @@ class BoardScraper:
             cache_data[f"board_{board_id}"] = {
                 "timestamp": datetime.now().isoformat(),
                 "threads": threads,
+                "complete": True,
                 "last_page_scanned": last_page_scanned,
             }
 
+            os.makedirs(
+                os.path.dirname(os.path.abspath(self.config.THREAD_LISTS_CACHE_FILE)),
+                exist_ok=True,
+            )
             with open(self.config.THREAD_LISTS_CACHE_FILE, "w", encoding="utf-8") as f:
                 json.dump(cache_data, f, indent=2)
             logger.info(f"Saved {len(threads)} threads to cache for board {board_id}")
@@ -629,7 +650,9 @@ class BoardScraper:
                 logger.error(f"Failed to fetch board page {start}")
                 # Save progress before breaking
                 self._save_board_scan_progress(board_id, list(thread_links), start)
-                break
+                raise DiscoveryIncomplete(
+                    f"Board {board_id} discovery paused at offset {start}"
+                )
 
             soup = BeautifulSoup(response.text, "html.parser")
             pre_count = len(thread_links)
@@ -674,7 +697,11 @@ class BoardScraper:
 
     def _load_board_scan_progress(self, board_id: str) -> Optional[Dict]:
         """Load board scanning progress from file."""
-        progress_file = f"board_scan_progress_{board_id}.json"
+        from pathlib import Path
+
+        parent = Path(self.config.PROGRESS_FILE).parent
+        parent.mkdir(parents=True, exist_ok=True)
+        progress_file = str(parent / f"board_scan_progress_{board_id}.json")
         if os.path.exists(progress_file):
             try:
                 with open(progress_file, "r", encoding="utf-8") as f:
@@ -689,7 +716,11 @@ class BoardScraper:
         self, board_id: str, threads: List[str], last_page: int
     ):
         """Save board scanning progress to file."""
-        progress_file = f"board_scan_progress_{board_id}.json"
+        from pathlib import Path
+
+        parent = Path(self.config.PROGRESS_FILE).parent
+        parent.mkdir(parents=True, exist_ok=True)
+        progress_file = str(parent / f"board_scan_progress_{board_id}.json")
         try:
             progress_data = {
                 "board_id": board_id,
@@ -704,7 +735,11 @@ class BoardScraper:
 
     def _clear_board_scan_progress(self, board_id: str):
         """Clear board scanning progress file after successful completion."""
-        progress_file = f"board_scan_progress_{board_id}.json"
+        from pathlib import Path
+
+        parent = Path(self.config.PROGRESS_FILE).parent
+        parent.mkdir(parents=True, exist_ok=True)
+        progress_file = str(parent / f"board_scan_progress_{board_id}.json")
         try:
             if os.path.exists(progress_file):
                 os.remove(progress_file)

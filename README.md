@@ -31,6 +31,10 @@ Data comes from the configured forum's public HTML. Output stays in `output_post
 
 ## Verification and limits
 
-Six offline tests exercise checkpoint recovery, a failed second page, successful thread output, board completion and access-policy enforcement. Fixtures are authored examples, not copied forum posts. Tests make no live forum calls. Current external-site markup and large-scale throughput have not been verified. Text cleaning includes an ASCII-heavy filter inherited from the original collector, so multilingual retention needs further work. Run one collector process per state directory; this release does not implement multi-process leases.
+Ten offline tests exercise checkpoint recovery, a failed second page, successful thread output, board completion and access-policy enforcement. Fixtures are authored examples, not copied forum posts. Tests make no live forum calls. Current external-site markup and large-scale throughput have not been verified. Unicode text is retained; decorative-line filtering remains a documented heuristic. Run one collector process per state directory; this release does not implement multi-process leases.
 
 See [the engineering log](docs/ENGINEERING_LOG.md) for fixes. Author: Aizaz Haider Goraya.
+
+## Discovery-state upgrade
+
+A failed discovery page retains its resume checkpoint and cannot populate a completed cache or mark a board complete. Old board-completion flags and unversioned thread-list caches are invalidated on upgrade; completed individual-thread checkpoints are retained. State and cache paths are ignored by Git.

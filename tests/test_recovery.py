@@ -35,6 +35,21 @@ def test_checkpoint_survives_restart(tmp_path):
     assert f.FileManager(cfg).is_thread_completed("42")
 
 
+def test_new_board_completion_remains_valid_across_restart(tmp_path):
+    cfg = config(tmp_path)
+    manager = f.FileManager(cfg)
+    manager.mark_board_completed("1")
+    assert f.FileManager(cfg).is_board_completed("1")
+
+
+def test_unicode_posts_are_not_silently_dropped(tmp_path):
+    from bs4 import BeautifulSoup
+
+    text = "یہ ایک مکمل فورم پیغام ہے جسے محفوظ رکھنا چاہیے"
+    post = BeautifulSoup("<div>" + text + "</div>", "html.parser").div
+    assert text in f.ContentParser(config(tmp_path)).clean_post_text(post)
+
+
 def test_partial_pagination_failure_is_not_completed(tmp_path):
     cfg = config(tmp_path)
     manager = f.FileManager(cfg)
@@ -102,3 +117,36 @@ def test_disallowed_robots_and_other_host_make_no_content_request():
     assert client.get("https://example.org/private") is None
     assert client.get("https://other.example.org/page") is None
     client.session.get.assert_not_called()
+
+
+def test_failed_board_discovery_retains_resume_and_never_completes(tmp_path):
+    cfg = config(tmp_path)
+    cfg.THREAD_LISTS_CACHE_FILE = str(tmp_path / "threads.json")
+    cfg.LEAF_BOARDS_CACHE_FILE = str(tmp_path / "boards.json")
+    cfg.CACHE_EXPIRY_DAYS = 7
+    with patch("forum_pipeline.HTTPClient"):
+        pipeline = f.ForumScraper(cfg)
+    pipeline.board_scraper.get_all_boards = Mock(
+        return_value=["https://example.org/forum/viewforum.php?f=1"]
+    )
+    pipeline.board_scraper.http_client.get = Mock(
+        side_effect=[response('<a href="viewtopic.php?f=1&t=42">Thread</a>'), None]
+    )
+    pipeline.thread_scraper.scrape_thread = Mock(return_value=True)
+    with patch("forum_pipeline.time.sleep"):
+        pipeline.scrape_forum()
+    assert not pipeline.file_manager.is_board_completed("1")
+    assert (Path(cfg.PROGRESS_FILE).parent / "board_scan_progress_1.json").exists()
+    assert not Path(cfg.THREAD_LISTS_CACHE_FILE).exists()
+    pipeline.thread_scraper.scrape_thread.assert_not_called()
+
+
+def test_legacy_board_checkpoints_are_invalidated_but_threads_retained(tmp_path):
+    import json
+
+    cfg = config(tmp_path)
+    Path(cfg.PROGRESS_FILE).parent.mkdir(parents=True)
+    Path(cfg.PROGRESS_FILE).write_text(json.dumps({"board_1": True, "thread_42": True}))
+    manager = f.FileManager(cfg)
+    assert manager.is_thread_completed("42")
+    assert not manager.is_board_completed("1")
